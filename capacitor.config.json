@@ -1,0 +1,24 @@
+{
+  "appId": "it.vicina.social",
+  "appName": "Vicina Social",
+  "webDir": "dist",
+  "backgroundColor": "#0B0D13",
+  "android": {
+    "backgroundColor": "#0B0D13",
+    "adjustMarginsForEdgeToEdge": "disable"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "launchShowDuration": 600,
+      "backgroundColor": "#0B0D13",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#00000000",
+      "overlaysWebView": true
+    }
+  }
+}

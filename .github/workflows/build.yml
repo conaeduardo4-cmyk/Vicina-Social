@@ -28,6 +28,8 @@ jobs:
     name: APK Android
     runs-on: ubuntu-latest
     permissions: { contents: write }
+    outputs:
+      signed: ${{ steps.firma.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,6 +64,7 @@ jobs:
           ./gradlew $T --parallel --build-cache -Dorg.gradle.jvmargs=-Xmx4g -Dkotlin.daemon.jvm.options=-Xmx2g > "$RUNNER_TEMP/g.log" 2>&1 || { cat "$RUNNER_TEMP/g.log"; echo "::error title=Gradle::$(grep -E 'error:|FAILURE|What went wrong' -A3 "$RUNNER_TEMP/g.log" | head -20 | tr '\n' ' ' | cut -c1-1500)"; exit 1; }
           tail -5 "$RUNNER_TEMP/g.log"
       - name: Firma
+        id: firma
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -76,10 +79,11 @@ jobs:
             KP=KS_PASS; [ -n "$KEY_PASS" ] && KP=KEY_PASS   # stessa regola di Vicina: se la chiave non ha una password sua, usa quella del keystore
             "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/a.apk"
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/k.jks" --ks-pass env:KS_PASS --ks-key-alias "${KEY_ALIAS:-vicina}" --key-pass "env:$KP" --out out/VicinaSocial.apk "$RUNNER_TEMP/a.apk"
-            rm -f "$RUNNER_TEMP/k.jks"; echo "APK firmato" >> $GITHUB_STEP_SUMMARY
+            rm -f "$RUNNER_TEMP/k.jks"; echo "APK firmato" >> $GITHUB_STEP_SUMMARY; echo "signed=true" >> $GITHUB_OUTPUT
           else
             cp "out/VicinaSocial-$APP_VERSION-debug.apk" out/VicinaSocial.apk
-            echo "::warning::Nessuna chiave di firma nei secrets: pubblico l'APK di debug (per installarlo sopra una versione precedente può servire disinstallarla)."
+            echo "signed=false" >> $GITHUB_OUTPUT
+            echo "::warning::Nessuna chiave di firma nei secrets: APK di debug solo tra gli artifact, non pubblicato nelle Releases (gli aggiornamenti devono avere la stessa chiave di Vicina)."
           fi
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -128,7 +132,8 @@ jobs:
   release:
     name: Pubblica
     needs: [android, ios]
-    if: always() && needs.android.result == 'success'
+    # si pubblica solo con l'APK firmato con la chiave di Vicina: così ogni aggiornamento si installa sopra
+    if: always() && needs.android.result == 'success' && needs.android.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

@@ -1,6 +1,7 @@
 # Vicina Social
 
-La terza app del pacchetto Vicina: post, storie (24 ore), mi piace, commenti, amici, eventi, mappa degli amici in tempo reale e messaggi con richieste.
+La terza app del pacchetto Vicina: post, storie (24 ore) con editor (filtri, testo, disegno, musica), storie in evidenza, mi piace, commenti, follower (seguirsi a vicenda = amici), eventi, mappa degli amici in tempo reale e messaggi con richieste.
+Schema del database: `supabase/social.sql` poi `supabase/social-2-follow.sql`. Ricerca musica: funzione `supabase/functions/social-music`.
 Account unico con Vicina e Vicina Extra (stesso progetto Supabase).
 
 ## Regole di sicurezza (nel database, `supabase/social.sql`)

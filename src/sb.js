@@ -16,7 +16,7 @@ const MSG = {
   over_email_send_rate_limit: 'Troppi tentativi: riprova tra qualche minuto.', over_request_rate_limit: 'Troppi tentativi: riprova tra qualche minuto.',
   email_not_confirmed: 'Prima conferma l’email: ti abbiamo mandato un link.',
   DOB_MISSING: 'Nel tuo profilo Vicina manca la data di nascita.', UNDER_14: 'Vicina Social è per chi ha almeno 14 anni.',
-  ADULT_NOT_VERIFIED: 'Per scrivere o chiedere l’amicizia a chi ha meno di 18 anni devi prima verificare il volto.',
+  ADULT_NOT_VERIFIED: 'Per seguire o scrivere a chi ha meno di 18 anni devi prima verificare il volto.',
   BLOCKED: 'Non puoi interagire con questo profilo.', DECLINED: 'Questa persona ha rifiutato la tua richiesta.',
   REQUEST_PENDING: 'Hai già mandato la richiesta: aspetta che venga accettata.', VERIFY_FAILED: 'La verifica non è riuscita, riprova con più luce.',
   NON_VALIDO: 'Operazione non valida.'
@@ -94,13 +94,13 @@ export const api = {
     return chk(await sb.from('social_profiles').select(PCOLS).or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`).neq('id', auth.uid).limit(30));
   },
 
-  /* amici */
-  async friendships() { return chk(await sb.from('friendships').select('*')); },
-  async friendRequest(id) { return chk(await sb.rpc('social_friend_request', { p_to: id })); },
-  async friendAccept(id) { chk(await sb.from('friendships').update({ status: 'accepted' }).eq('requester', id).eq('addressee', auth.uid)); },
-  async friendRemove(id) {
-    chk(await sb.from('friendships').delete().or(`and(requester.eq.${id},addressee.eq.${auth.uid}),and(requester.eq.${auth.uid},addressee.eq.${id})`));
-  },
+  /* follower: se ci si segue a vicenda si è amici */
+  async follows() { return chk(await sb.from('follows').select('follower,followee,created_at')); },
+  async follow(id) { return chk(await sb.rpc('social_follow', { p_to: id })); },
+  async unfollow(id) { chk(await sb.from('follows').delete().eq('follower', auth.uid).eq('followee', id)); },
+  async removeFollower(id) { chk(await sb.from('follows').delete().eq('follower', id).eq('followee', auth.uid)); },
+  async stats(id) { return chk(await sb.rpc('social_profile_stats', { u: id })); },
+  async followList(id, kind) { return chk(await sb.rpc('social_follow_list', { u: id, p_kind: kind })); },
 
   /* blocchi e segnalazioni */
   async blocks() { return chk(await sb.from('blocks').select('blocked,created_at')); },
@@ -109,7 +109,7 @@ export const api = {
   async report(kind, target, reason) { chk(await sb.from('reports').insert({ reporter: auth.uid, kind, target: String(target), reason })); },
 
   /* post */
-  async feed(before) { return chk(await sb.rpc('social_feed', { p_before: before || new Date().toISOString(), p_limit: 20 })); },
+  async feed(before) { return chk(await sb.rpc('social_feed', { p_before: before || null, p_limit: 20 })); },
   async postsOf(id) { return chk(await sb.from('posts').select('id,author,body,media_path,visibility,created_at').eq('author', id).order('created_at', { ascending: false }).limit(60)); },
   async postOne(id) {
     const p = chk(await sb.from('posts').select('id,author,body,media_path,visibility,created_at').eq('id', id).maybeSingle());
@@ -133,8 +133,22 @@ export const api = {
   async deleteComment(id) { chk(await sb.from('comments').delete().eq('id', id)); },
 
   /* storie */
-  async stories() { return chk(await sb.from('stories').select('id,author,media_path,caption,created_at,expires_at').gt('expires_at', new Date().toISOString()).order('created_at')); },
-  async story(media_path, caption) { chk(await sb.from('stories').insert({ author: auth.uid, media_path, caption: caption || null })); },
+  async stories() { return chk(await sb.from('stories').select('id,author,media_path,caption,music,created_at,expires_at').gt('expires_at', new Date(Date.now() - 6e4).toISOString()).order('created_at')); },
+  async story(media_path, music) { return chk(await sb.from('stories').insert({ author: auth.uid, media_path, music: music || null }).select().single()); },
+  async myStories() { return chk(await sb.from('stories').select('id,author,media_path,caption,music,created_at,expires_at').eq('author', auth.uid).order('created_at', { ascending: false }).limit(120)); },
+  /* storie in evidenza */
+  async highlights(owner) {
+    const rows = chk(await sb.from('highlights').select('id,owner,title,cover_path,created_at,highlight_items(story_id,added_at,stories(id,author,media_path,caption,music,created_at))').eq('owner', owner).order('created_at'));
+    return rows.map(h => ({ ...h, list: (h.highlight_items || []).map(x => x.stories).filter(Boolean).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)) }));
+  },
+  async createHighlight(title, ids, cover_path) {
+    const h = chk(await sb.from('highlights').insert({ owner: auth.uid, title, cover_path }).select().single());
+    if (ids.length) chk(await sb.from('highlight_items').insert(ids.map(story_id => ({ highlight_id: h.id, story_id }))));
+    return h;
+  },
+  async addToHighlight(hid, ids) { const r = await sb.from('highlight_items').insert(ids.map(story_id => ({ highlight_id: hid, story_id }))); if (r.error && r.error.code !== '23505') throw err(r.error); },
+  async removeFromHighlight(hid, sid) { chk(await sb.from('highlight_items').delete().eq('highlight_id', hid).eq('story_id', sid)); },
+  async deleteHighlight(id) { chk(await sb.from('highlights').delete().eq('id', id)); },
   async deleteStory(id) { chk(await sb.from('stories').delete().eq('id', id)); },
 
   /* eventi */
@@ -197,4 +211,11 @@ export function shrink(file, max = 1440, square = false) {
     img.onerror = () => { URL.revokeObjectURL(u); ko(new Error('Questa immagine non si apre.')); };
     img.src = u;
   });
+}
+
+// musica per le storie: catalogo di Apple con anteprime di 30 secondi (funzione social-music)
+export async function searchMusic(q) {
+  const { data, error } = await sb.functions.invoke('social-music', { body: { q } });
+  if (error || data?.error) throw new Error(data?.error || 'Ricerca della musica non disponibile, riprova.');
+  return data.songs || [];
 }

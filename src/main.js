@@ -70,7 +70,7 @@ function closeSheet(silent) {
 }
 
 /* ---------------- navigazione ---------------- */
-const TABS = ['feed', 'mappa', 'crea', 'eventi', 'tu'];
+const TABS = ['feed', 'eventi', 'crea', 'msgs', 'tu'];
 const R = {};
 let cur = 'feed', curArgs = [], stack = [];
 function show(id, anim = true) {
@@ -89,7 +89,7 @@ function tab(t) {
 function go(id, ...a) { cleanup(); stack.push({ id: cur, a: curArgs }); cur = id; curArgs = a; show(id); R[id]?.(...a); }
 function back() {
   if ($('#story').childElementCount) { closeStory(); return true; }
-  if ($('#scan').childElementCount) return true;
+  if ($('#scan').childElementCount || $('#editor').childElementCount) return true;
   if (closeSheet()) return true;
   if (stack.length) { const p = stack.pop(); cleanup(); cur = p.id; curArgs = p.a || []; show(p.id, false); R[p.id]?.(...curArgs); return true; }
   if (cur !== 'feed' && TABS.includes(cur)) { tab('feed'); return true; }
@@ -111,8 +111,8 @@ function syncGlass(now) {
     const on = glassOn(); glassUi = on;
     document.body.classList.toggle('native-glass', on);
     if (!on) { if (glass.last !== 'off') { glass.last = 'off'; glass.iconsSent = false; GN.setGlassBar({ on: false }).catch(() => {}); } glassObs?.disconnect(); glassObs = null; return; }
-    const visible = !$('#nav').hidden && $('#sheet').hidden && !$('#story').childElementCount && !$('#scan').childElementCount;
-    const o = { on: true, visible, tab: TABS.includes(cur) ? cur : 'feed', badges: { feed: badges.msgs, tu: badges.friends }, tint: '#3FE0A1' };
+    const visible = !$('#nav').hidden && $('#sheet').hidden && !$('#story').childElementCount && !$('#scan').childElementCount && !$('#editor').childElementCount;
+    const o = { on: true, visible, tab: TABS.includes(cur) ? cur : 'feed', badges: { msgs: badges.msgs, tu: badges.friends }, tint: '#3FE0A1' };
     if (!glass.icons) { glass.icons = 'wait'; glassIcons().then(x => { glass.icons = x; glass.last = ''; syncGlass(true); }); }
     const send = glass.icons && glass.icons !== 'wait' && !glass.iconsSent;
     const key = JSON.stringify(o) + (send ? '+ic' : '');
@@ -150,15 +150,15 @@ GN?.glassInfo().then(r => {
 
 /* ---------------- stato ---------------- */
 const badges = { msgs: 0, friends: 0 };
-let fr = { friends: new Set(), incoming: new Set(), outgoing: new Set() };
-async function loadFriends() {
-  const rows = await api.friendships();
-  const me = auth.uid; fr = { friends: new Set(), incoming: new Set(), outgoing: new Set() };
-  for (const r of rows) {
-    const other = r.requester === me ? r.addressee : r.requester;
-    if (r.status === 'accepted') fr.friends.add(other); else if (r.addressee === me) fr.incoming.add(other); else fr.outgoing.add(other);
-  }
-  badges.friends = fr.incoming.size; paintBadges();
+const fol = { following: new Set(), followers: new Set(), since: {} };
+const isFriend = id => fol.following.has(id) && fol.followers.has(id);
+async function loadFollows() {
+  const rows = await api.follows(), me = auth.uid;
+  fol.following = new Set(); fol.followers = new Set(); fol.since = {};
+  for (const r of rows) { if (r.follower === me) fol.following.add(r.followee); else if (r.followee === me) { fol.followers.add(r.follower); fol.since[r.follower] = r.created_at; } }
+  const seenAt = +ls.get('fseen') || 0;
+  badges.friends = [...fol.followers].filter(i => !fol.following.has(i) && new Date(fol.since[i]).getTime() > seenAt).length;
+  paintBadges();
 }
 let threads = [];
 async function loadThreads() {
@@ -223,7 +223,7 @@ R.join = vp => {
       <label>Nome visibile<input name="name" required maxlength="40" value="${esc([vp?.name, vp?.surname].filter(Boolean).join(' '))}"></label>
       <div class="card rules">
         <b>Le regole in breve</b>
-        <ul><li>Vicina Social è per chi ha almeno 14 anni.</li><li>Chi è maggiorenne può scrivere a chi ha meno di 18 anni solo con una richiesta, che si può rifiutare o bloccare.</li><li>Per creare un evento serve la verifica del volto.</li><li>La tua posizione la vedono solo gli amici, e solo se la attivi.</li></ul>
+        <ul><li>Vicina Social è per chi ha almeno 14 anni.</li><li>Segui chi vuoi: se vi seguite a vicenda diventate amici.</li><li>Chi è maggiorenne può scrivere a chi ha meno di 18 anni solo con una richiesta, che si può rifiutare o bloccare.</li><li>Per creare un evento serve la verifica del volto.</li><li>La tua posizione la vedono solo gli amici, e solo se la attivi.</li></ul>
         <button class="link" type="button" data-a="rules">Leggi tutte le regole</button>
       </div>
       <label class="check"><input type="checkbox" name="ok" required> Ho letto e accetto le regole di Vicina Social</label>
@@ -244,7 +244,7 @@ async function enter() {
     if (!me) { cur = 'join'; show('join'); R.join(vp); return; }
   } catch (x) { fail(x); cur = 'auth'; show('auth'); R.auth(); return; }
   stack = []; cur = 'feed'; show('feed'); R.feed();
-  loadFriends().catch(() => {}); loadThreads().catch(() => {});
+  loadFollows().catch(() => {}); loadThreads().catch(() => {});
   stopThreads?.(); stopThreads = api.liveThreads(() => { loadThreads().catch(() => {}); if (cur === 'msgs') R.msgs(true); });
   if (api.me.share_location) startSharing();
   update();
@@ -262,7 +262,7 @@ R.feed = async (refresh) => {
     s.innerHTML = `
       <header class="bar"><div class="brand"><img src="/logo.png" alt=""><b>Social</b></div>
         <button class="roundbtn" data-a="people" aria-label="Cerca persone">${ic('search')}</button>
-        <button class="roundbtn" data-a="msgs" aria-label="Messaggi">${ic('msg')}<em class="dot" data-badge="msgs" hidden></em></button></header>
+        <button class="roundbtn" data-a="map" aria-label="Mappa degli amici">${ic('map')}</button></header>
       <div class="stories" id="stories"></div>
       <div id="feed-list"><div class="sk"></div><div class="sk"></div></div>
       <div class="more" id="feed-more"></div>`;
@@ -280,6 +280,33 @@ async function moreFeed() {
   feedBusy = false;
 }
 function empty(icon, t, s, a, b) { return `<div class="empty">${ic(icon)}<b>${esc(t)}</b>${s ? `<p>${esc(s)}</p>` : ''}${a ? `<button class="btn sm" data-a="${a}">${esc(b)}</button>` : ''}</div>`; }
+/* post di benvenuto di Vicina Social: grafiche che spiegano l'app, così il feed non è mai vuoto */
+const OFF = { id: 'vicina', handle: 'vicinasocial', display_name: 'Vicina Social', verified: true };
+const WELCOME = [
+  { id: 'w1', g: 'hero', t: 'Benvenuto su Vicina Social', s: 'Le persone vicine, dal vivo.', body: 'Ciao! Questo è il tuo feed: qui arrivano i post delle persone che segui. Cerca i tuoi amici con la lente in alto e inizia a seguirli.' },
+  { id: 'w2', g: 'tweet', t: 'Segui chi vuoi. Se ti segue anche lui, diventate amici: vedete i post «solo amici» e la posizione sulla mappa.', body: 'Follower e amici, in breve.' },
+  { id: 'w3', g: 'steps', t: 'Storie come vuoi tu', l: ['Filtri: scorri sulla foto', 'Testo e disegni', 'Musica: scegli il tratto', 'In evidenza sul profilo'], body: 'Le storie durano 24 ore. Le più belle le salvi in evidenza sul tuo profilo. Tocca + nella barra in basso.' },
+  { id: 'w4', g: 'tweet', t: 'Per organizzare un evento serve la verifica del volto: chi crea un incontro dal vivo deve essere una persona reale. Unirsi è libero.', body: 'Eventi: partite, passeggiate, aperitivi, pulizie del parco.' },
+  { id: 'w5', g: 'steps', t: 'Messaggi, le tue regole', l: ['Chi non segui ti scrive con una richiesta', 'Accetti, rifiuti o blocchi', 'Nelle richieste link e numeri sono nascosti', 'Sotto i 18 anni gli adulti scrivono solo così'], body: 'La casella dei messaggi è nella barra in basso.' },
+  { id: 'w6', g: 'tweet', t: 'La tua posizione la vedono solo gli amici, e solo se la accendi. Dopo 2 ore si spegne da sola.', body: 'La mappa degli amici è nei Messaggi.' }
+];
+const wLikes = () => { try { return JSON.parse(ls.get('wl') || '{}'); } catch { return {}; } };
+function gfx(w) {
+  if (w.g === 'hero') return `<div class="gfx hero"><img src="/logo.png" alt=""><b>${esc(w.t)}</b><span>${esc(w.s)}</span></div>`;
+  if (w.g === 'tweet') return `<div class="gfx tw"><div class="tw-c"><div class="tw-h"><img src="/logo.png" alt=""><span><b>Vicina Social${badge(OFF)}</b><small>@vicinasocial</small></span></div><p>${esc(w.t)}</p></div></div>`;
+  return `<div class="gfx steps"><b>${esc(w.t)}</b><ol>${w.l.map((x, i) => `<li><i>${i + 1}</i>${esc(x)}</li>`).join('')}</ol><img src="/logo.png" alt=""></div>`;
+}
+function welcomeCard(w) {
+  const liked = !!wLikes()[w.id];
+  return `<article class="post off" data-id="${w.id}">
+    <header><span class="who"><span class="av"><img class="ok" src="/logo.png" alt=""></span><span><b>Vicina Social${badge(OFF)}</b><small>@vicinasocial · Benvenuto</small></span></span>
+      <button class="roundbtn sm" data-a="welcome-menu" aria-label="Altro">${ic('more')}</button></header>
+    <div class="media gfxm">${gfx(w)}</div>
+    <footer><button class="act${liked ? ' on' : ''}" data-a="wlike" data-id="${w.id}" aria-pressed="${liked}">${ic('heart')}<span>${liked ? 1 : ''}</span></button>
+      <button class="act" data-a="share-app">${ic('share')}</button></footer>
+    <p class="cap"><b>vicinasocial</b> ${esc(w.body)}</p>
+  </article>`;
+}
 function postCard(p, full) {
   const prof = { id: p.author, handle: p.handle, display_name: p.display_name, avatar_path: p.avatar_path, verified: p.verified };
   return `<article class="post" data-id="${p.id}">
@@ -294,70 +321,137 @@ function postCard(p, full) {
 }
 function paintFeed() {
   const l = $('#feed-list'); if (!l) return;
-  l.innerHTML = feedRows.length ? feedRows.map(p => postCard(p)).join('') : empty('users', 'Qui vedrai i post', 'Aggiungi amici o pubblica tu il primo post.', 'people', 'Trova persone');
+  const showW = ls.get('whide') !== '1' && (feedEnd || !feedRows.length);
+  l.innerHTML = feedRows.map(p => postCard(p)).join('') + (showW ? WELCOME.map(welcomeCard).join('') : '') ||
+    empty('users', 'Qui vedrai i post', 'Segui qualcuno o pubblica tu il primo post.', 'people', 'Trova persone');
   $('#feed-more').textContent = feedRows.length && feedEnd ? 'Hai visto tutto' : '';
   hydrate(l);
 }
 
 /* storie */
-let storyGroups = [];
+let storyGroups = [], myActive = [];
 async function loadStories() {
   const el = $('#stories'); if (!el) return;
   let rows = [];
   try { rows = await api.stories(); } catch { /* */ }
+  rows = rows.filter(r => new Date(r.expires_at) > new Date());
   const by = new Map(); for (const r of rows) { if (!by.has(r.author)) by.set(r.author, []); by.get(r.author).push(r); }
   const profs = await api.profiles([...by.keys()]).catch(() => ({})); Object.assign(profCache, profs);
   const seen = JSON.parse(ls.get('sseen') || '{}');
   storyGroups = [...by.entries()].filter(([a]) => a !== auth.uid).map(([a, list]) => ({ author: a, p: profs[a], list, unseen: list.some(x => !seen[x.id]) }))
     .sort((x, y) => (y.unseen - x.unseen) || (new Date(y.list.at(-1).created_at) - new Date(x.list.at(-1).created_at)));
-  const mine = by.get(auth.uid) || [];
-  el.innerHTML = `<button class="st me" data-a="${mine.length ? 'story-open' : 'new-story'}" data-id="${auth.uid}">${av(api.me, 'lg' + (mine.length ? ' ring' : ''))}<i>${ic('plus')}</i><span>La tua storia</span></button>` +
+  myActive = by.get(auth.uid) || [];
+  el.innerHTML = `<button class="st me" data-a="${myActive.length ? 'story-open' : 'new-story'}" data-id="${auth.uid}">${av(api.me, 'lg' + (myActive.length ? ' ring' : ''))}<i data-a="new-story">${ic('plus')}</i><span>La tua storia</span></button>` +
     storyGroups.map(g => `<button class="st" data-a="story-open" data-id="${g.author}">${av(g.p || { id: g.author }, 'lg ring' + (g.unseen ? '' : ' seen'))}<span>${esc(g.p?.display_name?.split(' ')[0] || g.p?.handle || '')}</span></button>`).join('');
-  if (mine.length) storyGroups.unshift({ author: auth.uid, p: api.me, list: mine, unseen: false });
+  if (myActive.length) storyGroups.unshift({ author: auth.uid, p: api.me, list: myActive, unseen: false });
   hydrate(el);
 }
-let sv = null;
+let sv = null, svAudio = null;
+const stopStoryAudio = () => { try { svAudio?.pause(); } catch { /* */ } svAudio = null; };
 function openStory(author) {
-  const gi = storyGroups.findIndex(g => g.author === author); if (gi < 0) return;
-  sv = { gi, i: 0, t: 0, raf: 0, start: 0, paused: false };
-  renderStory();
+  const gi = storyGroups.findIndex(g => g.author === author); if (gi < 0) { if (author === auth.uid) pickStory(); return; }
+  openGroups(storyGroups, gi);
 }
+function openGroups(groups, gi, hl) { sv = { groups, gi, i: 0, raf: 0, paused: false, hl: hl || null }; renderStory(); }
 async function renderStory() {
-  const g = storyGroups[sv.gi], st = g.list[sv.i], el = $('#story');
+  const g = sv.groups[sv.gi], st = g.list[sv.i], el = $('#story'), mine = g.author === auth.uid;
   const seen = JSON.parse(ls.get('sseen') || '{}'); seen[st.id] = 1; ls.set('sseen', JSON.stringify(seen));
+  const m = st.music, muted = ls.get('smute') === '1', dur = m ? 15000 : 5000;
   el.innerHTML = `<div class="story">
     <div class="bars">${g.list.map((x, i) => `<i><b style="width:${i < sv.i ? 100 : 0}%"></b></i>`).join('')}</div>
-    <div class="s-head">${av(g.p || { id: g.author })}<b>${nameOf(g.p)}</b><small>${ago(st.created_at)}</small><span class="sp"></span>
-      ${g.author === auth.uid ? `<button class="roundbtn sm" data-s="del">${ic('trash')}</button>` : `<button class="roundbtn sm" data-s="report">${ic('flag')}</button>`}<button class="roundbtn sm" data-s="close">${ic('x')}</button></div>
+    <div class="s-head">${av(g.p || { id: g.author })}<span class="s-who"><b>${sv.hl ? esc(sv.hl.title) : nameOf(g.p)} <small>${ago(st.created_at)}</small></b>${m ? `<small class="s-mus">${ic('music', 'xs')}${esc(m.title)} · ${esc(m.artist)}</small>` : ''}</span><span class="sp"></span>
+      ${m ? `<button class="roundbtn sm" data-s="mute" aria-label="${muted ? 'Attiva' : 'Togli'} l'audio">${ic(muted ? 'mute' : 'sound')}</button>` : ''}
+      ${mine ? `<button class="roundbtn sm" data-s="menu" aria-label="Altro">${ic('more')}</button>` : `<button class="roundbtn sm" data-s="report" aria-label="Segnala">${ic('flag')}</button>`}<button class="roundbtn sm" data-s="close" aria-label="Chiudi">${ic('x')}</button></div>
     <img class="s-img" data-img="${esc(st.media_path)}" alt="">
     ${st.caption ? `<p class="s-cap">${esc(st.caption)}</p>` : ''}
+    ${m?.link ? `<a class="s-link" href="${esc(m.link)}" target="_blank" rel="noopener">${ic('music', 'xs')}Ascolta su Apple Music</a>` : ''}
     <button class="s-prev" data-s="prev" aria-label="Precedente"></button><button class="s-next" data-s="next" aria-label="Successiva"></button></div>`;
   syncGlass(true);
+  stopStoryAudio();
+  if (m && !muted) { const a = new Audio(m.preview); svAudio = a; a.addEventListener('loadedmetadata', () => { a.currentTime = m.start || 0; if (!sv?.paused) a.play().catch(() => {}); }, { once: true }); }
+  const box = el.querySelector('.story');
+  box.onpointerdown = e => { if (e.target.closest('.s-head,.s-link')) return; sv.paused = true; svAudio?.pause(); };
+  box.onpointerup = box.onpointercancel = () => { if (!sv) return; sv.paused = false; svAudio?.play().catch(() => {}); };
   el.onclick = async e => {
     const k = e.target.closest('[data-s]')?.dataset.s; if (!k) return;
     if (k === 'close') closeStory(); else if (k === 'next') stepStory(1); else if (k === 'prev') stepStory(-1);
-    else if (k === 'del') { sv.paused = true; if (await ask('Eliminare la storia?', '', 'Elimina', true)) { await api.deleteStory(st.id).catch(fail); closeStory(); loadStories(); } else sv.paused = false; }
-    else if (k === 'report') { sv.paused = true; closeStory(); reportFlow('story', st.id); }
+    else if (k === 'mute') { ls.set('smute', muted ? '0' : '1'); sv.paused = false; renderStory(); }
+    else if (k === 'report') { closeStory(); reportFlow('story', st.id); }
+    else if (k === 'menu') { sv.paused = true; svAudio?.pause(); storyMenu(st); }
   };
   await hydrate(el);
   const bar = el.querySelectorAll('.bars b')[sv.i];
-  cancelAnimationFrame(sv.raf); sv.start = performance.now(); let acc = 0, lastT = performance.now();
+  cancelAnimationFrame(sv.raf); let acc = 0, lastT = performance.now();
   const tick = now => {
     if (!sv) return;
     if (!sv.paused) acc += now - lastT; lastT = now;
-    bar.style.width = Math.min(100, acc / 50) + '%';
-    if (acc >= 5000) { stepStory(1); return; }
+    bar.style.width = Math.min(100, acc / dur * 100) + '%';
+    if (acc >= dur) { stepStory(1); return; }
     sv.raf = requestAnimationFrame(tick);
   };
   sv.raf = requestAnimationFrame(tick);
 }
 function stepStory(d) {
-  const g = storyGroups[sv.gi]; sv.i += d;
-  if (sv.i >= g.list.length) { sv.gi++; sv.i = 0; if (sv.gi >= storyGroups.length) { closeStory(); return; } }
-  if (sv.i < 0) { sv.gi--; if (sv.gi < 0) { sv.gi = 0; sv.i = 0; } else sv.i = storyGroups[sv.gi].list.length - 1; }
+  const G = sv.groups, g = G[sv.gi]; sv.i += d;
+  if (sv.i >= g.list.length) { sv.gi++; sv.i = 0; if (sv.gi >= G.length) { closeStory(); return; } }
+  if (sv.i < 0) { sv.gi--; if (sv.gi < 0) { sv.gi = 0; sv.i = 0; } else sv.i = G[sv.gi].list.length - 1; }
   renderStory();
 }
-function closeStory() { if (sv) cancelAnimationFrame(sv.raf); sv = null; $('#story').innerHTML = ''; syncGlass(true); loadStories(); }
+function closeStory() { stopStoryAudio(); if (sv) cancelAnimationFrame(sv.raf); sv = null; $('#story').innerHTML = ''; syncGlass(true); loadStories(); }
+function storyResume() { if (!sv) return; sv.paused = false; svAudio?.play().catch(() => {}); }
+// menu di una mia storia: in evidenza, eliminare
+async function storyMenu(st) {
+  const hl = sv.hl;
+  const opts = hl ? `<button data-m="unhl">${ic('x')}Togli da «${esc(hl.title)}»</button><button data-m="delhl" class="danger-t">${ic('trash')}Elimina l’evidenza «${esc(hl.title)}»</button>`
+    : `<button data-m="hl">${ic('star')}Metti in evidenza</button><button data-m="del" class="danger-t">${ic('trash')}Elimina la storia</button>`;
+  sheet(`<div class="opts">${opts}</div>`, storyResume);
+  $('#sheet-body').onclick = async e => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; closeSheet(true);
+    try {
+      if (m === 'hl') { await highlightPicker([st]); storyResume(); }
+      else if (m === 'del') { if (await ask('Eliminare la storia?', 'Sparisce anche dalle storie in evidenza.', 'Elimina', true)) { await api.deleteStory(st.id); toast('Storia eliminata'); closeStory(); } else storyResume(); }
+      else if (m === 'unhl') { await api.removeFromHighlight(hl.id, st.id); toast('Tolta dall’evidenza'); closeStory(); if (cur === 'tu') R.tu(); }
+      else if (m === 'delhl') { if (await ask(`Eliminare «${hl.title}»?`, 'Le storie restano nel tuo archivio.', 'Elimina', true)) { await api.deleteHighlight(hl.id); toast('Evidenza eliminata'); closeStory(); if (cur === 'tu') R.tu(); } else storyResume(); }
+    } catch (x) { fail(x); storyResume(); }
+  };
+}
+// scegli un'evidenza esistente o creane una nuova
+async function highlightPicker(stories) {
+  const hls = await api.highlights(auth.uid).catch(() => []);
+  return new Promise(res => {
+    sheet(`<h3>Metti in evidenza</h3><div class="hl-pick">${hls.map(h => `<button data-h="${h.id}"><span class="hl-c">${h.cover_path ? `<img data-img="${esc(h.cover_path)}" alt="">` : ''}</span><span>${esc(h.title)}</span></button>`).join('')}</div>
+      <div class="hl-new"><input id="hl-t" maxlength="20" placeholder="Nuova evidenza: dai un nome"><button class="btn sm" data-h="new">Crea</button></div>`, () => res(false));
+    $('#sheet-body').onclick = async e => {
+      const h = e.target.closest('[data-h]')?.dataset.h; if (!h) return;
+      try {
+        if (h === 'new') { const t = $('#hl-t').value.trim(); if (!t) { toast('Scrivi un nome'); return; } await api.createHighlight(t, stories.map(x => x.id), stories[0].media_path); }
+        else await api.addToHighlight(h, stories.map(x => x.id));
+        closeSheet(true); toast('Aggiunta in evidenza'); res(true);
+      } catch (x) { fail(x); }
+    };
+  });
+}
+// nuova evidenza dal profilo: scegli tra le tue storie
+async function newHighlight() {
+  const mine = await api.myStories().catch(() => []);
+  if (!mine.length) { toast('Pubblica prima una storia'); return; }
+  const sel = new Set();
+  sheet(`<h3>Nuova evidenza</h3><p class="sub">Scegli le storie</p><div class="arch">${mine.map(s => `<button data-st="${s.id}"><img data-img="${esc(s.media_path)}" alt=""><i>${ic('check', 'xs')}</i><small>${new Date(s.created_at).getDate()} ${MESI[new Date(s.created_at).getMonth()]}</small></button>`).join('')}</div>
+    <div class="hl-new"><input id="hl-t" maxlength="20" placeholder="Nome dell’evidenza"><button class="btn sm" data-k="ok">Crea</button></div>`);
+  $('#sheet-body').onclick = async e => {
+    const b = e.target.closest('[data-st]'); if (b) { const id = b.dataset.st; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on', sel.has(id)); return; }
+    if (e.target.closest('[data-k="ok"]')) {
+      const t = $('#hl-t').value.trim(); if (!sel.size) { toast('Scegli almeno una storia'); return; } if (!t) { toast('Scrivi un nome'); return; }
+      const ids = mine.filter(s => sel.has(s.id)).map(s => s.id), cover = mine.find(s => sel.has(s.id)).media_path;
+      try { await api.createHighlight(t, ids, cover); closeSheet(true); toast('Evidenza creata'); R.tu(); } catch (x) { fail(x); }
+    }
+  };
+}
+const hlCache = new Map();
+function openHighlight(id) {
+  const h = hlCache.get(id); if (!h || !h.list.length) { toast('Questa evidenza è vuota'); return; }
+  openGroups([{ author: h.owner, p: profCache[h.owner] || (h.owner === auth.uid ? api.me : null), list: h.list }], 0, h);
+}
 
 /* ================= POST: commenti ================= */
 R.post = async id => {
@@ -426,13 +520,14 @@ R.newpost = () => {
 };
 function pickStory() {
   pickPhoto(async f => {
-    let blob; try { blob = await shrink(f, 1440); } catch (x) { fail(x); return; }
-    const u = URL.createObjectURL(blob);
-    sheet(`<h3>Nuova storia</h3><div class="st-prev"><img src="${u}" alt=""></div><input id="st-cap" maxlength="120" placeholder="Aggiungi una didascalia (facoltativa)"><p class="fine">La vedono i tuoi amici per 24 ore.</p><button class="btn" id="st-go">Pubblica la storia</button>`);
-    $('#st-go').onclick = async () => {
-      $('#st-go').disabled = true;
-      try { const p = await upload(blob); await api.story(p, $('#st-cap').value.trim()); closeSheet(true); toast('Storia pubblicata'); loadStories(); } catch (x) { fail(x); $('#st-go').disabled = false; }
-    };
+    let me = null; try { if (api.me.avatar_path) me = { avatar_url: (await urls([api.me.avatar_path]))[api.me.avatar_path] }; } catch { /* */ }
+    const ed = await import('./storyedit.js');
+    syncGlass(true);
+    const r = await ed.storyEditor($('#editor'), f, me);
+    syncGlass(true);
+    if (!r) return;
+    toast('Pubblico la storia…');
+    try { const p = await upload(r.blob); await api.story(p, r.music); toast('Storia pubblicata'); loadStories(); } catch (x) { fail(x); }
   });
 }
 
@@ -531,7 +626,7 @@ R.mappa = async () => {
   if (!s.dataset.ready) {
     s.dataset.ready = 1;
     s.innerHTML = `<div class="map-wrap"><div id="map"></div><div class="map-msg" id="map-msg" hidden></div></div>
-      <div class="m-head"><div class="m-card"><span class="fl"><b>La mia posizione</b><small id="m-sub"></small></span><i class="sw" id="m-sw" role="switch" data-a="loc-toggle"></i></div></div>
+      <div class="m-head"><button class="roundbtn glassy" data-a="back" aria-label="Indietro">${ic('back')}</button><div class="m-card" data-a="loc-toggle"><span class="fl"><b>La mia posizione</b><small id="m-sub"></small></span><i class="sw" id="m-sw" role="switch"></i></div></div>
       <div class="m-list" id="m-list"></div>`;
   }
   paintLocSwitch();
@@ -563,7 +658,7 @@ async function paintMap() {
   hydrate($('#map'));
   const fl = locs.filter(l => l.user_id !== auth.uid);
   $('#m-list').innerHTML = fl.length ? fl.map(l => `<button class="m-f" data-a="map-focus" data-lat="${l.lat}" data-lng="${l.lng}">${av(pr[l.user_id] || { id: l.user_id }, 'sm')}<span>${esc((pr[l.user_id]?.display_name || '').split(' ')[0])}</span></button>`).join('')
-    : `<p class="m-none">${fr.friends.size ? 'Nessun amico sta condividendo la posizione ora.' : 'Aggiungi amici: qui vedrai chi condivide la posizione.'}</p>`;
+    : `<p class="m-none">${[...fol.following].some(isFriend) ? 'Nessun amico sta condividendo la posizione ora.' : 'Quando vi seguite a vicenda, qui vedi gli amici che condividono la posizione.'}</p>`;
   hydrate($('#m-list'));
   if (!paintMap.fitted) { paintMap.fitted = true; const pts = [...locs.map(l => [l.lng, l.lat]), ...evOn.map(e => [e.lng, e.lat])]; if (pts.length) mapObj.fit(pts); }
 }
@@ -583,7 +678,7 @@ async function toggleLocation() {
   } else {
     try { await api.updateMe({ share_location: false }); clearInterval(shareT); } catch (x) { fail(x); }
   }
-  paintLocSwitch(); paintMap(); if (cur === 'tu') R.tu();
+  paintLocSwitch(); paintMap(); if (cur === 'msgs') R.msgs(true);
 }
 
 /* ================= PERSONE ================= */
@@ -601,56 +696,91 @@ R.people = () => {
   paintPeopleSuggest(); setTimeout(() => $('#pp-q')?.focus(), 250);
 };
 async function paintPeopleSuggest() {
-  const ids = [...fr.incoming, ...fr.friends]; const pr = await api.profiles(ids).catch(() => ({}));
-  const inc = [...fr.incoming].map(i => pr[i]).filter(Boolean), fs = [...fr.friends].map(i => pr[i]).filter(Boolean);
-  $('#pp-list').innerHTML = (inc.length ? `<h4>Richieste di amicizia</h4>${inc.map(personRow).join('')}` : '') + (fs.length ? `<h4>Amici</h4>${fs.map(personRow).join('')}` : '') +
-    (!inc.length && !fs.length ? `<p class="sub center">Cerca qualcuno per nome o nome utente.</p>` : '');
+  const back = [...fol.followers].filter(i => !fol.following.has(i)), friends = [...fol.following].filter(isFriend);
+  const pr = await api.profiles([...back, ...friends]).catch(() => ({}));
+  const a = back.map(i => pr[i]).filter(Boolean), b = friends.map(i => pr[i]).filter(Boolean);
+  $('#pp-list').innerHTML = (a.length ? `<h4>Ti seguono</h4>${a.map(personRow).join('')}` : '') + (b.length ? `<h4>Amici</h4>${b.map(personRow).join('')}` : '') +
+    (!a.length && !b.length ? `<p class="sub center">Cerca qualcuno per nome o nome utente.</p>` : '');
   hydrate($('#pp-list'));
 }
 function relBtn(id) {
-  if (fr.friends.has(id)) return `<span class="tag ok">${ic('check', 'xs')}Amici</span>`;
-  if (fr.incoming.has(id)) return `<button class="btn xs" data-a="fr-accept" data-id="${id}">Accetta</button>`;
-  if (fr.outgoing.has(id)) return `<span class="tag">Richiesta inviata</span>`;
-  return `<button class="btn xs ghost" data-a="fr-add" data-id="${id}">${ic('userplus', 'xs')}Aggiungi</button>`;
+  if (id === auth.uid) return '';
+  if (fol.following.has(id)) return `<button class="btn xs ghost" data-a="unfollow" data-id="${id}">${isFriend(id) ? 'Amici' : 'Segui già'}</button>`;
+  return `<button class="btn xs" data-a="follow" data-id="${id}">${fol.followers.has(id) ? 'Ricambia' : 'Segui'}</button>`;
 }
 const personRow = p => `<div class="person"><button class="who" data-a="profile" data-id="${p.id}">${av(p)}<span><b>${nameOf(p)}${badge(p)}</b><small>@${esc(p.handle)}</small></span></button>${relBtn(p.id)}</div>`;
 
 R.profile = async id => {
   if (id === auth.uid) { tab('tu'); return; }
-  const s = $('#s-profile'); s.dataset.id = id;
-  s.innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><span class="sp"></span><button class="roundbtn" data-a="user-menu" data-id="${id}" aria-label="Altro">${ic('more')}</button></header><div class="sk"></div>`;
-  let p, posts = [];
-  try { [p, posts] = await Promise.all([api.profile(id), api.postsOf(id)]); } catch (x) { fail(x); return; }
-  if (!p) { s.querySelector('.sk').outerHTML = empty('lock', 'Profilo non visibile', 'Questo profilo non è disponibile per te.', '', ''); return; }
-  profCache[id] = p;
-  s.querySelector('.sk').outerHTML = `<div class="prof">${av(p, 'xl')}<h1>${nameOf(p)}${badge(p)}</h1><p class="h">@${esc(p.handle)}</p>${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}
-      <div class="row2">${fr.friends.has(id) ? `<button class="btn ghost" data-a="fr-remove" data-id="${id}">${ic('check', 'xs')}Amici</button>` : fr.incoming.has(id) ? `<button class="btn" data-a="fr-accept" data-id="${id}">Accetta l’amicizia</button>` : fr.outgoing.has(id) ? `<button class="btn ghost" data-a="fr-remove" data-id="${id}">Richiesta inviata</button>` : `<button class="btn" data-a="fr-add" data-id="${id}">${ic('userplus', 'xs')}Aggiungi</button>`}
-      <button class="btn ghost" data-a="dm" data-id="${id}">${ic('msg', 'xs')}Messaggio</button></div></div>
-    <div class="grid" id="pf-posts">${posts.length ? posts.map(tile).join('') : `<p class="sub center wide">${fr.friends.has(id) ? 'Nessun post.' : 'Nessun post visibile. Alcuni post si vedono solo tra amici.'}</p>`}</div>`;
-  hydrate(s);
+  $('#s-profile').dataset.id = id;
+  renderProfile($('#s-profile'), id, false);
 };
+async function renderProfile(s, id, own) {
+  const head = own ? `<header class="bar pbar"><h2 class="ph">${esc(api.me.handle)}${badge(api.me)}</h2><span class="sp"></span><button class="roundbtn" data-a="create" aria-label="Crea">${ic('plusbox')}</button><button class="roundbtn" data-a="tu-menu" aria-label="Impostazioni">${ic('menu')}</button></header>`
+    : `<header class="bar pbar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2 class="ph">${profCache[id] ? esc(profCache[id].handle) : ''}</h2><span class="sp"></span><button class="roundbtn" data-a="user-menu" data-id="${id}" aria-label="Altro">${ic('more')}</button></header>`;
+  if (!s.dataset.pid || s.dataset.pid !== id) s.innerHTML = head + '<div class="sk"></div>';
+  s.dataset.pid = id;
+  let p, posts = [], st = null, hls = [], evs = [];
+  try { [p, posts, st, hls, evs] = await Promise.all([own ? Promise.resolve(api.me) : api.profile(id), api.postsOf(id), api.stats(id), api.highlights(id).catch(() => []), api.events().catch(() => [])]); }
+  catch (x) { fail(x); return; }
+  if (!p || !st) { s.innerHTML = head + empty('lock', 'Profilo non visibile', 'Questo profilo non è disponibile per te.', '', ''); return; }
+  profCache[id] = p; hls.forEach(h => hlCache.set(h.id, h));
+  if (!own) s.querySelector('.ph') && (s.querySelector('.ph').innerHTML = esc(p.handle) + badge(p));
+  if (!own) { if (st.i_follow) fol.following.add(id); else fol.following.delete(id); if (st.follows_me) fol.followers.add(id); else fol.followers.delete(id); }
+  const active = (own ? myActive : storyGroups.find(g => g.author === id)?.list) || [];
+  const mine = evs.filter(e => e.creator === id);
+  const fb = st.followed_by || [];
+  const fbLine = !own && fb.length ? `<button class="pf-fb" data-a="follows" data-id="${id}" data-k="followers"><span class="minis">${fb.map(x => av(x, 'xs')).join('')}</span><span>Account seguito da ${fb.slice(0, 2).map(x => `<b>${esc(x.handle)}</b>`).join(', ')}${st.followed_by_n > 2 ? ` e altri ${st.followed_by_n - 2}` : ''}</span></button>` : '';
+  const followBtn = st.i_follow ? `<button class="btn ghost" data-a="unfollow" data-id="${id}">${isFriend(id) ? 'Amici' : 'Segui già'}${ic('down', 'xs')}</button>`
+    : `<button class="btn" data-a="follow" data-id="${id}">${st.follows_me ? 'Ricambia' : 'Segui'}</button>`;
+  const tabSel = s.dataset.ptab || 'grid';
+  s.innerHTML = (own ? head : head.replace('<h2 class="ph"></h2>', `<h2 class="ph">${esc(p.handle)}${badge(p)}</h2>`).replace(/<h2 class="ph">[^<]*<\/h2>/, `<h2 class="ph">${esc(p.handle)}</h2>`)) + `
+    <div class="pf"><button class="pf-av" data-a="${active.length ? 'story-open' : own ? 'new-story' : ''}" data-id="${id}" aria-label="Storie">${av(p, 'xl' + (active.length ? ' ring' : ''))}${own && !active.length ? `<i>${ic('plus')}</i>` : ''}</button>
+      <div class="pf-r"><b class="pf-n">${nameOf(p)}</b>
+        <div class="pf-c"><button data-a="open-tu-posts"><b>${st.posts}</b><span>post</span></button><button data-a="follows" data-id="${id}" data-k="followers"><b>${st.followers}</b><span>follower</span></button><button data-a="follows" data-id="${id}" data-k="following"><b>${st.following}</b><span>seguiti</span></button></div></div></div>
+    ${p.bio ? `<p class="pf-bio">${esc(p.bio)}</p>` : ''}
+    ${fbLine}
+    <div class="pf-btns">${own ? `<button class="btn ghost" data-a="edit-me">Modifica profilo</button><button class="btn ghost" data-a="share-profile">Condividi profilo</button>`
+      : `${followBtn}<button class="btn ghost" data-a="dm" data-id="${id}">Messaggio</button>`}</div>
+    ${hls.length || own ? `<div class="hls">${hls.map(h => `<button class="hl" data-a="hl-open" data-id="${h.id}"><span class="hl-c">${h.cover_path || h.list[0] ? `<img data-img="${esc(h.cover_path || h.list[0].media_path)}" alt="">` : ''}</span><span>${esc(h.title)}</span></button>`).join('')}
+      ${own ? `<button class="hl" data-a="hl-new"><span class="hl-c add">${ic('plus')}</span><span>Nuova</span></button>` : ''}</div>` : ''}
+    <div class="pf-tabs"><button data-a="ptab" data-t="grid" class="${tabSel === 'grid' ? 'on' : ''}" aria-label="Post">${ic('grid')}</button><button data-a="ptab" data-t="ev" class="${tabSel === 'ev' ? 'on' : ''}" aria-label="Eventi">${ic('calendar')}</button></div>
+    <div class="pf-body">${tabSel === 'grid' ? `<div class="grid" id="tu-posts">${posts.length ? posts.map(tile).join('') : `<p class="sub center wide">${own ? 'Non hai ancora pubblicato niente.' : isFriend(id) ? 'Nessun post.' : 'Nessun post visibile. Alcuni post si vedono solo tra amici.'}</p>`}</div>`
+      : (mine.length ? mine.map(evCard).join('') : `<p class="sub center" style="padding:24px">Nessun evento in programma.</p>`)}</div>`;
+  hydrate(s);
+}
 const tile = p => `<button class="tl" data-a="open-post" data-id="${p.id}">${p.media_path ? `<img data-img="${esc(p.media_path)}" alt="">` : `<span>${esc((p.body || '').slice(0, 90))}</span>`}</button>`;
 
 /* ================= MESSAGGI ================= */
 let msgTab = 'chat';
-R.msgs = async (silent) => {
+R.msgs = async () => {
   const s = $('#s-msgs');
-  if (!silent) s.innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2>Messaggi</h2><button class="roundbtn" data-a="people" aria-label="Nuovo messaggio">${ic('edit')}</button></header>
-    <div class="seg" id="ms-seg"><button data-t="chat">Chat</button><button data-t="req">Richieste <em class="cnt" id="ms-req"></em></button></div><div id="ms-list"><div class="sk"></div></div>`;
-  $('#ms-seg').onclick = e => { const b = e.target.closest('[data-t]'); if (b) { msgTab = b.dataset.t; R.msgs(true); } };
+  s.innerHTML = `<header class="bar mbar">${msgTab === 'req' ? `<button class="roundbtn" data-a="ms-tab" data-t="chat" aria-label="Indietro">${ic('back')}</button><h2>Richieste</h2>` : `<h2 class="ph">${esc(api.me.handle)}</h2>`}<span class="sp"></span><button class="roundbtn" data-a="people" aria-label="Nuovo messaggio">${ic('edit')}</button></header>
+    ${msgTab === 'chat' ? `<button class="search fake" data-a="people">${ic('search')}<span>Cerca</span></button>
+    <div class="bubbles" id="ms-bub"></div>
+    <div class="mh"><b>Messaggi</b><button class="link" data-a="ms-tab" data-t="req">Richieste <em class="cnt" id="ms-req"></em></button></div>` : `<p class="fine" style="margin:0 2px 10px">Qui arrivano i messaggi di chi non segui. Finché non accetti non sa se li hai letti, e link e numeri restano nascosti.</p>`}
+    <div id="ms-list"><div class="sk"></div></div>`;
   try { await loadThreads(); } catch (x) { fail(x); return; }
   const others = threads.map(t => t.a === auth.uid ? t.b : t.a);
   const pr = await api.profiles(others).catch(() => ({})); Object.assign(profCache, pr);
   const reqIn = threads.filter(t => t.status === 'request' && t.requested_by !== auth.uid);
   const chats = threads.filter(t => t.status === 'active' || (t.status === 'request' && t.requested_by === auth.uid));
-  $('#ms-req').textContent = reqIn.length || '';
-  $('#ms-seg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === msgTab));
+  if ($('#ms-req')) $('#ms-req').textContent = reqIn.length ? `(${reqIn.length})` : '';
+  if ($('#ms-bub')) {
+    const on = !!api.me.share_location;
+    let locs = []; try { locs = (await api.locations()).filter(l => l.user_id !== auth.uid); } catch { /* */ }
+    const lp = await api.profiles(locs.map(l => l.user_id)).catch(() => ({}));
+    $('#ms-bub').innerHTML = `<button class="bub" data-a="loc-toggle"><span class="bub-n${on ? ' on' : ''}">${on ? ic('nav', 'xs') + 'Attiva' : 'Spenta'}</span>${av(api.me, 'lg')}<span>La tua posizione</span></button>
+      <button class="bub" data-a="map"><span class="globe">${ic('map')}</span><span>Mappa</span></button>` +
+      locs.map(l => `<button class="bub" data-a="map"><span class="bub-n on">${ago(l.updated_at)}</span>${av(lp[l.user_id] || { id: l.user_id }, 'lg ring')}<span>${esc((lp[l.user_id]?.display_name || '').split(' ')[0])}</span></button>`).join('');
+    hydrate($('#ms-bub'));
+  }
   const seen = JSON.parse(ls.get('seen') || '{}');
   const list = msgTab === 'chat' ? chats : reqIn;
   $('#ms-list').innerHTML = list.length ? list.map(t => {
     const o = t.a === auth.uid ? t.b : t.a, m = t.lastMsg, un = m && m.sender !== auth.uid && m.id > (seen[t.id] || 0);
-    return `<button class="thr${un ? ' un' : ''}" data-a="thread" data-id="${t.id}">${av(pr[o] || { id: o })}<span><b>${nameOf(pr[o])}${badge(pr[o])}</b><small>${t.status === 'request' && t.requested_by === auth.uid ? 'Richiesta inviata · ' : ''}${m ? esc((m.sender === auth.uid ? 'Tu: ' : '') + m.body) : 'Nessun messaggio'}</small></span><time>${ago(t.last_at)}</time></button>`;
-  }).join('') : msgTab === 'chat' ? empty('msg', 'Nessuna chat', 'Scrivi a un amico dal suo profilo.', 'people', 'Trova persone') : empty('shield', 'Nessuna richiesta', 'Quando qualcuno che non è tuo amico ti scrive, il messaggio arriva qui e decidi tu se accettarlo.', '', '');
+    return `<button class="thr${un ? ' un' : ''}" data-a="thread" data-id="${t.id}">${av(pr[o] || { id: o }, 'lg2')}<span><b>${nameOf(pr[o])}${badge(pr[o])}</b><small>${t.status === 'request' && t.requested_by === auth.uid ? 'Richiesta inviata · ' : ''}${m ? esc((m.sender === auth.uid ? 'Tu: ' : '') + m.body) : 'Nessun messaggio'}</small></span><time>${ago(t.last_at)}</time>${un ? '<i class="udot"></i>' : ''}</button>`;
+  }).join('') : msgTab === 'chat' ? empty('msg', 'Nessuna chat', 'Scrivi a qualcuno dal suo profilo o con la matita in alto.', 'people', 'Trova persone') : empty('shield', 'Nessuna richiesta', 'Quando qualcuno che non segui ti scrive, il messaggio arriva qui e decidi tu se accettarlo.', '', '');
   hydrate($('#ms-list'));
 };
 
@@ -695,41 +825,39 @@ R.thread = async id => {
 };
 
 /* ================= TU ================= */
-R.tu = async () => {
-  const s = $('#s-tu'), me = api.me; if (!me) return;
-  const posts = await api.postsOf(auth.uid).catch(() => []);
-  s.innerHTML = `<header class="bar"><h1>Tu</h1><span class="sp"></span><button class="roundbtn" data-a="edit-me" aria-label="Modifica il profilo">${ic('edit')}</button></header>
-    <div class="prof"><button class="av-edit" data-a="avatar" aria-label="Cambia la foto">${av(me, 'xl')}<i>${ic('camera', 'xs')}</i></button><h1>${esc(me.display_name)}${badge(me)}</h1><p class="h">@${esc(me.handle)}</p>${me.bio ? `<p class="bio">${esc(me.bio)}</p>` : ''}
-      <div class="stats"><button data-a="open-tu-posts"><b>${posts.length}</b><small>Post</small></button><button data-a="friends"><b>${fr.friends.size}</b><small>Amici</small></button><button data-a="friends"><b>${fr.incoming.size}</b><small>Richieste</small></button></div></div>
-    <div class="card list">
-      <button class="li" data-a="scan">${ic('scan')}<span><b>Verifica del volto</b><small>${me.verified_at ? 'Verificato il ' + new Date(me.verified_at).toLocaleDateString('it-IT') : 'Serve per creare eventi e scrivere ai minorenni'}</small></span>${me.verified_at ? `<span class="tag ok">${ic('check', 'xs')}Fatto</span>` : ic('chev', 'c')}</button>
-      <button class="li" data-a="loc-toggle">${ic('nav')}<span><b>Posizione sulla mappa</b><small>${me.share_location ? 'La vedono i tuoi amici' : 'Spenta'}</small></span><i class="sw${me.share_location ? ' on' : ''}" role="switch" aria-checked="${!!me.share_location}"></i></button>
-      <button class="li" data-a="friends">${ic('users')}<span><b>Amici e richieste</b><small>${fr.friends.size} amici${fr.incoming.size ? ' · ' + fr.incoming.size + ' da accettare' : ''}</small></span><em class="dot static" data-badge="friends" ${fr.incoming.size ? '' : 'hidden'}>${fr.incoming.size}</em>${ic('chev', 'c')}</button>
-      <button class="li" data-a="blocked">${ic('ban')}<span><b>Persone bloccate</b></span>${ic('chev', 'c')}</button>
-      <button class="li" data-a="rules">${ic('shield')}<span><b>Sicurezza e regole</b><small>Età, messaggi, posizione, segnalazioni</small></span>${ic('chev', 'c')}</button>
-      ${glass.supported ? `<button class="li" data-a="glass">${ic('sparkle')}<span><b>Liquid Glass</b><small>Barra e avvisi in vetro di iOS</small></span><i class="sw${glassOn() ? ' on' : ''}" role="switch" aria-checked="${glassOn()}"></i></button>` : ''}
-      ${NATIVE && !IOS ? `<button class="li" data-a="update">${ic('download')}<span><b>Aggiornamenti</b><small>Versione ${esc(VERSION)}</small></span>${ic('chev', 'c')}</button>` : ''}
-    </div>
-    <h4>I tuoi post</h4>
-    <div class="grid" id="tu-posts">${posts.length ? posts.map(tile).join('') : `<p class="sub center wide">Non hai ancora pubblicato niente.</p>`}</div>
-    <div class="card list">
-      <button class="li" data-a="logout">${ic('logout')}<span><b>Esci</b><small>${esc(auth.email)}</small></span></button>
-      <button class="li danger-t" data-a="delete-me">${ic('trash')}<span><b>Elimina il profilo Social</b><small>Post, storie, amici e messaggi. L’account Vicina resta.</small></span></button>
-    </div>
-    <p class="fine center">Vicina Social ${esc(VERSION)}</p>`;
-  hydrate(s);
-};
-R.friends = async () => {
-  const s = $('#s-friends');
-  s.innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2>Amici</h2><button class="roundbtn" data-a="people" aria-label="Cerca persone">${ic('userplus')}</button></header><div id="fr-list"><div class="sk"></div></div>`;
-  await loadFriends().catch(fail);
-  const pr = await api.profiles([...fr.incoming, ...fr.friends, ...fr.outgoing]).catch(() => ({}));
-  const sec = (t, ids, act) => ids.length ? `<h4>${t}</h4>` + ids.map(i => pr[i] ? `<div class="person"><button class="who" data-a="profile" data-id="${i}">${av(pr[i])}<span><b>${nameOf(pr[i])}${badge(pr[i])}</b><small>@${esc(pr[i].handle)}</small></span></button>${act(i)}</div>` : '').join('') : '';
-  $('#fr-list').innerHTML = sec('Da accettare', [...fr.incoming], i => `<span class="row2 tight"><button class="btn xs" data-a="fr-accept" data-id="${i}">Accetta</button><button class="roundbtn sm" data-a="fr-remove" data-id="${i}" aria-label="Rifiuta">${ic('x')}</button></span>`)
-    + sec('Amici', [...fr.friends], i => `<button class="roundbtn sm" data-a="fr-remove" data-id="${i}" aria-label="Togli dagli amici">${ic('x')}</button>`)
-    + sec('Richieste inviate', [...fr.outgoing], i => `<button class="btn xs ghost" data-a="fr-remove" data-id="${i}">Annulla</button>`)
-    || empty('users', 'Ancora nessun amico', 'Cerca le persone che conosci per nome o nome utente.', 'people', 'Trova persone');
-  hydrate(s);
+R.tu = async () => { if (api.me) renderProfile($('#s-tu'), auth.uid, true); };
+function tuMenu() {
+  const me = api.me;
+  sheet(`<div class="card list flat">
+      <button class="li" data-m="scan">${ic('scan')}<span><b>Verifica del volto</b><small>${me.verified_at ? 'Verificato il ' + new Date(me.verified_at).toLocaleDateString('it-IT') : 'Serve per creare eventi e per seguire o scrivere ai minorenni'}</small></span>${me.verified_at ? `<span class="tag ok">${ic('check', 'xs')}Fatto</span>` : ic('chev', 'c')}</button>
+      <button class="li" data-m="loc">${ic('nav')}<span><b>Posizione sulla mappa</b><small>${me.share_location ? 'La vedono i tuoi amici' : 'Spenta'}</small></span><i class="sw${me.share_location ? ' on' : ''}" role="switch" aria-checked="${!!me.share_location}"></i></button>
+      <button class="li" data-m="archive">${ic('clock')}<span><b>Archivio delle storie</b><small>Per creare le storie in evidenza</small></span>${ic('chev', 'c')}</button>
+      <button class="li" data-m="blocked">${ic('ban')}<span><b>Persone bloccate</b></span>${ic('chev', 'c')}</button>
+      <button class="li" data-m="rules">${ic('shield')}<span><b>Sicurezza e regole</b><small>Età, messaggi, posizione, segnalazioni</small></span>${ic('chev', 'c')}</button>
+      ${glass.supported ? `<button class="li" data-m="glass">${ic('sparkle')}<span><b>Liquid Glass</b><small>Barra e avvisi in vetro di iOS</small></span><i class="sw${glassOn() ? ' on' : ''}" role="switch" aria-checked="${glassOn()}"></i></button>` : ''}
+      ${NATIVE && !IOS ? `<button class="li" data-m="update">${ic('download')}<span><b>Aggiornamenti</b><small>Versione ${esc(VERSION)}</small></span>${ic('chev', 'c')}</button>` : ''}
+      <button class="li" data-m="logout">${ic('logout')}<span><b>Esci</b><small>${esc(auth.email)}</small></span></button>
+      <button class="li danger-t" data-m="delete">${ic('trash')}<span><b>Elimina il profilo Social</b><small>L’account Vicina resta</small></span></button>
+    </div><p class="fine center">Vicina Social ${esc(VERSION)}</p>`);
+  $('#sheet-body').onclick = e => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; closeSheet(true);
+    const map = { scan: 'scan', loc: 'loc-toggle', archive: 'hl-new', blocked: 'blocked', rules: 'rules', glass: 'glass', update: 'update', logout: 'logout', delete: 'delete-me' };
+    const b = document.createElement('button'); b.dataset.a = map[m]; b.hidden = true; document.body.appendChild(b); b.click(); b.remove();
+  };
+}
+// follower e seguiti
+R.follows = async (id, kind) => {
+  const s = $('#s-follows'), p = profCache[id] || (id === auth.uid ? api.me : null);
+  s.innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2>${p ? esc(p.handle) : ''}</h2></header>
+    <div class="seg"><button data-a="fl-tab" data-id="${id}" data-k="followers" class="${kind === 'followers' ? 'on' : ''}">Follower</button><button data-a="fl-tab" data-id="${id}" data-k="following" class="${kind === 'following' ? 'on' : ''}">Seguiti</button></div>
+    <div id="fl-list"><div class="sk"></div></div>`;
+  if (id === auth.uid && kind === 'followers') { ls.set('fseen', String(Date.now())); badges.friends = 0; paintBadges(); }
+  try {
+    await loadFollows().catch(() => {});
+    const rows = await api.followList(id, kind);
+    $('#fl-list').innerHTML = rows.length ? rows.map(personRow).join('') : `<p class="sub center" style="padding:30px">${kind === 'followers' ? 'Ancora nessun follower.' : 'Non segue ancora nessuno.'}</p>`;
+    hydrate(s);
+  } catch (x) { fail(x); }
 };
 R.blocked = async () => {
   const s = $('#s-blocked');
@@ -745,10 +873,12 @@ R.rules = () => {
   $('#s-rules').innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2>Sicurezza e regole</h2></header>
   <div class="doc">
     <h3>Chi può usare Vicina Social</h3><p>Chi ha almeno 14 anni. L’età viene dalla data di nascita del profilo Vicina e non si può cambiare da qui.</p>
-    <h3>Ragazzi tra 14 e 17 anni</h3><ul><li>Pubblicano solo per gli amici, e le loro storie le vedono solo gli amici.</li><li>Un adulto che non è loro amico non li trova nella ricerca.</li><li>Un adulto può scrivere loro solo con una richiesta di messaggio, e solo se ha verificato il volto. Il ragazzo decide: accetta, rifiuta o blocca.</li><li>Nelle richieste link, numeri di telefono, email e nomi utente vengono nascosti, e si può mandare un solo messaggio finché la richiesta non è accettata.</li></ul>
+    <h3>Follower e amici</h3><p>Puoi seguire chi vuoi. Se vi seguite a vicenda siete amici: vedete i post «solo amici» e, se la accendete, la posizione sulla mappa.</p>
+    <h3>Ragazzi tra 14 e 17 anni</h3><ul><li>Pubblicano solo per gli amici, e le loro storie le vedono solo gli amici.</li><li>Un adulto non li trova nella ricerca, a meno che non siano loro a seguirlo.</li><li>Un adulto può seguirli o scrivere loro solo se ha verificato il volto, e il messaggio arriva come richiesta. Il ragazzo decide: accetta, rifiuta o blocca.</li><li>Nelle richieste link, numeri di telefono, email e nomi utente vengono nascosti, e si può mandare un solo messaggio finché la richiesta non è accettata.</li></ul>
     <h3>Messaggi tra chi non è amico</h3><p>Il primo messaggio arriva tra le «Richieste». Finché non viene accettato non si può scrivere altro.</p>
     <h3>Eventi</h3><p>Per crearne uno serve la verifica del volto: chi organizza un incontro dal vivo deve essere una persona reale. Partecipare è libero. Chi organizza può segnare l’evento come «Solo maggiorenni».</p>
     <h3>Verifica del volto</h3><p>La scansione 3D avviene sul telefono: ti chiediamo qualche movimento che una foto non può fare. Non salviamo foto né il modello del volto, solo la data della verifica riuscita.</p>
+    <h3>Musica nelle storie</h3><p>Le canzoni arrivano dal catalogo di Apple Music, con anteprime di 30 secondi: nella storia ne scegli 15.</p>
     <h3>Posizione</h3><p>È spenta finché non la attivi. La vedono solo gli amici, viene aggiornata mentre l’app è aperta e scompare da sola dopo 2 ore. Spegnendola si cancella subito.</p>
     <h3>Blocchi e segnalazioni</h3><p>Chi blocchi sparisce: niente amicizia, messaggi, post o eventi tra voi. Ogni post, commento, storia, evento e profilo si può segnalare; le segnalazioni le leggiamo noi.</p>
     <h3>I tuoi dati</h3><p>Account unico con Vicina e Vicina Extra. Puoi eliminare il profilo Social quando vuoi da «Tu»: post, storie, commenti, amicizie e messaggi vengono cancellati.</p>
@@ -762,6 +892,7 @@ R.editme = () => {
       <label>Nome visibile<input name="display_name" required maxlength="40" value="${esc(me.display_name)}"></label>
       <label>Nome utente<div class="pre"><span>@</span><input name="handle" required minlength="3" maxlength="24" pattern="[a-z0-9_.]{3,24}" value="${esc(me.handle)}" autocapitalize="off" spellcheck="false"></div></label>
       <label>Bio<textarea name="bio" maxlength="160" rows="3">${esc(me.bio || '')}</textarea></label>
+      <button class="btn ghost" type="button" data-a="avatar">${ic('camera', 'xs')}Cambia la foto del profilo</button>
       <button class="btn" type="submit">Salva</button>
     </form>`;
   $('#f-me').onsubmit = async e => {
@@ -793,7 +924,7 @@ function reportFlow(kind, target) {
 async function blockFlow(id) {
   const p = profCache[id];
   if (!await ask(`Bloccare ${p ? '@' + p.handle : 'questo profilo'}?`, 'Non potrà più vederti, scriverti, né partecipare ai tuoi eventi. Non riceve nessun avviso.', 'Blocca', true)) return;
-  try { await api.block(id); toast('Bloccato'); await loadFriends(); feedRows = feedRows.filter(x => x.author !== id); stack = []; tab('feed'); R.feed(true); } catch (x) { fail(x); }
+  try { await api.block(id); toast('Bloccato'); await loadFollows(); feedRows = feedRows.filter(x => x.author !== id); stack = []; tab('feed'); R.feed(true); } catch (x) { fail(x); }
 }
 function userMenu(id) {
   sheet(`<div class="opts"><button data-m="report">${ic('flag')}Segnala il profilo</button><button data-m="block" class="danger-t">${ic('ban')}Blocca</button></div>`);
@@ -829,7 +960,20 @@ document.addEventListener('click', async e => {
     case 'logout': if (await ask('Uscire dall’account?', 'Esci anche da Vicina Social su questo telefono.', 'Esci')) { clearInterval(shareT); if (api.me?.share_location) await api.updateMe({ share_location: false }).catch(() => {}); await auth.signOut(); } break;
     case 'rules': go('rules'); break;
     case 'people': go('people'); break;
-    case 'msgs': go('msgs'); break;
+    case 'msgs': tab('msgs'); break;
+    case 'ms-tab': msgTab = el.dataset.t; R.msgs(); break;
+    case 'map': go('mappa'); break;
+    case 'create': openCreate(); break;
+    case 'tu-menu': tuMenu(); break;
+    case 'hl-new': newHighlight(); break;
+    case 'hl-open': openHighlight(id); break;
+    case 'follows': go('follows', id, el.dataset.k); break;
+    case 'fl-tab': curArgs = [id, el.dataset.k]; R.follows(id, el.dataset.k); break;
+    case 'ptab': { const scr = el.closest('.screen'); scr.dataset.ptab = el.dataset.t; renderProfile(scr, scr.dataset.pid, scr.id === 's-tu'); break; }
+    case 'wlike': { const w = wLikes(); w[id] ? delete w[id] : (w[id] = 1); ls.set('wl', JSON.stringify(w)); el.classList.toggle('on', !!w[id]); el.querySelector('span').textContent = w[id] ? 1 : ''; if (w[id]) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } break; }
+    case 'welcome-menu': sheet(`<div class="opts"><button data-m="hide">${ic('x')}Nascondi i post di benvenuto</button></div>`); $('#sheet-body').onclick = ev => { if (ev.target.closest('[data-m]')) { closeSheet(true); ls.set('whide', '1'); paintFeed(); toast('Post di benvenuto nascosti'); } }; break;
+    case 'share-app': await share('Vicina Social: post, storie ed eventi con le persone vicine. https://vicina.netlify.app/social/'); break;
+    case 'share-profile': await share(`Seguimi su Vicina Social: @${api.me.handle}\nhttps://vicina.netlify.app/social/`); break;
     case 'thread': go('thread', id); break;
     case 'profile': if (id) go('profile', id); break;
     case 'feed-reload': R.feed(true); break;
@@ -874,11 +1018,15 @@ document.addEventListener('click', async e => {
     case 'loc-toggle': toggleLocation(); break;
     case 'map-retry': $('#map-msg').hidden = true; mapObj = null; R.mappa(); break;
     case 'map-focus': mapObj?.center({ lat: +el.dataset.lat, lng: +el.dataset.lng }); break;
-    case 'fr-add': { try { const r = await api.friendRequest(id); toast(r === 'accepted' ? 'Ora siete amici' : 'Richiesta inviata'); await loadFriends(); refreshHere(); } catch (x) { fail(x); } break; }
-    case 'fr-accept': { try { await api.friendAccept(id); toast('Ora siete amici'); await loadFriends(); refreshHere(); } catch (x) { fail(x); } break; }
-    case 'fr-remove': {
-      const t = fr.friends.has(id) ? 'Togliere dagli amici?' : fr.incoming.has(id) ? 'Rifiutare la richiesta?' : 'Annullare la richiesta?';
-      if (await ask(t, '', 'Conferma', fr.friends.has(id))) { try { await api.friendRemove(id); await loadFriends(); refreshHere(); } catch (x) { fail(x); } }
+    case 'follow': { el.disabled = true; try { const r = await api.follow(id); fol.following.add(id); toast(r === 'friends' ? 'Ora siete amici' : 'Segui ' + (profCache[id] ? '@' + profCache[id].handle : '')); await loadFollows(); refreshHere(); } catch (x) { fail(x); el.disabled = false; } break; }
+    case 'unfollow': {
+      const p = profCache[id];
+      sheet(`<div class="center">${av(p || { id }, 'lg')}<h3 style="margin-top:10px">${p ? '@' + esc(p.handle) : ''}</h3>${isFriend(id) ? '<p class="sub">Siete amici: vi seguite a vicenda.</p>' : ''}</div><div class="opts"><button data-m="dm">${ic('msg')}Messaggio</button><button data-m="un" class="danger-t">${ic('x')}Smetti di seguire</button></div>`);
+      $('#sheet-body').onclick = async ev => {
+        const m = ev.target.closest('[data-m]')?.dataset.m; if (!m) return; closeSheet(true);
+        if (m === 'dm') { try { const t = await api.open(id); await loadThreads(); go('thread', t.id); } catch (x) { fail(x); } return; }
+        try { await api.unfollow(id); fol.following.delete(id); await loadFollows(); refreshHere(); } catch (x) { fail(x); }
+      };
       break;
     }
     case 'dm': { try { const t = await api.open(id); await loadThreads(); go('thread', t.id); } catch (x) { fail(x); } break; }
@@ -887,20 +1035,20 @@ document.addEventListener('click', async e => {
     case 'unblock': { try { await api.unblock(id); toast('Sbloccato'); R.blocked(); } catch (x) { fail(x); } break; }
     case 'user-menu': userMenu(id); break;
     case 'scan': if (api.me.verified_at) toast('Il tuo profilo è già verificato'); else doScan(); break;
-    case 'friends': go('friends'); break;
+    case 'friends': go('follows', auth.uid, 'followers'); break;
     case 'blocked': go('blocked'); break;
     case 'edit-me': go('editme'); break;
-    case 'open-tu-posts': $('#tu-posts')?.scrollIntoView({ behavior: 'smooth' }); break;
+    case 'open-tu-posts': el.closest('.screen')?.querySelector('.pf-tabs')?.scrollIntoView({ behavior: 'smooth' }); break;
     case 'avatar': pickPhoto(async f => { try { const b = await shrink(f, 512, true); const p = await upload(b); await api.updateMe({ avatar_path: p }); toast('Foto aggiornata'); R.tu(); } catch (x) { fail(x); } }); break;
     case 'glass': ls.set('glass', glassOn() ? '0' : '1'); syncGlass(true); R.tu(); break;
     case 'update': update(true); break;
     case 'delete-me': if (await ask('Eliminare il profilo Social?', 'Si cancellano post, storie, commenti, amicizie, messaggi ed eventi creati da te. Il tuo account Vicina resta.', 'Elimina', true)) { try { clearInterval(shareT); await api.deleteMe(); toast('Profilo Social eliminato'); enter(); } catch (x) { fail(x); } } break;
   }
 });
-function refreshHere() { if (cur === 'profile') R.profile($('#s-profile').dataset.id); else if (cur === 'people') $('#pp-q')?.dispatchEvent(new Event('input')); else if (cur === 'friends') R.friends(); else if (cur === 'tu') R.tu(); }
+function refreshHere() { if (cur === 'profile') R.profile($('#s-profile').dataset.id); else if (cur === 'people') $('#pp-q')?.dispatchEvent(new Event('input')); else if (cur === 'follows') R.follows(...curArgs); else if (cur === 'tu') R.tu(); }
 
 /* ---------------- avvio ---------------- */
-onResume(() => { if (!auth.uid || !api.me) return; loadThreads().catch(() => {}); loadFriends().catch(() => {}); if (cur === 'feed') R.feed(true); if (api.me.share_location) startSharing(); });
+onResume(() => { if (!auth.uid || !api.me) return; loadThreads().catch(() => {}); loadFollows().catch(() => {}); if (cur === 'feed') R.feed(true); if (api.me.share_location) startSharing(); });
 auth.onChange(uid => {
   cleanup(); stopThreads?.(); stopThreads = null; clearInterval(shareT);
   feedRows = []; evRows = []; $('#s-feed').dataset.ready = ''; $('#s-eventi').dataset.ready = '';

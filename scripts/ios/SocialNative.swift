@@ -32,8 +32,8 @@ public class SocialNativePlugin: CAPPlugin, CAPBridgedPlugin {
     private var tabVisible = false
     private var glassTint = UIColor(red: 0.25, green: 0.88, blue: 0.63, alpha: 1)
     private let glassTabs: [(String, String, String)] = [
-        ("feed", "Feed", "house"), ("mappa", "Mappa", "map"), ("crea", "Crea", "plus.app"),
-        ("eventi", "Eventi", "calendar"), ("tu", "Tu", "person")
+        ("feed", "Feed", "house"), ("eventi", "Eventi", "calendar"), ("crea", "Crea", "plus.app"),
+        ("msgs", "Messaggi", "paperplane"), ("tu", "Tu", "person")
     ]
 
     private func glassAvailable() -> Bool {

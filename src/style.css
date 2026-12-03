@@ -100,7 +100,7 @@ input[type=date],input[type=time]{-webkit-appearance:none;appearance:none}
 .li{display:flex;align-items:center;gap:13px;width:100%;padding:13px 16px;text-align:left}
 .li+.li{border-top:1px solid var(--line)}
 .li>.i:first-child{color:var(--acc)}
-.li span{display:flex;flex-direction:column;min-width:0}.li b{font-size:15.5px}.li small{color:var(--sub);font-size:13px}
+.li>span:not(.tag){display:flex;flex-direction:column;min-width:0}.li b{font-size:15.5px}.li small{color:var(--sub);font-size:13px}
 .rules b{display:block;margin-bottom:6px}.rules ul{padding-left:18px;color:var(--sub);font-size:14px;display:flex;flex-direction:column;gap:5px}
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:46px 20px;color:var(--sub)}
 .empty .i{width:40px;height:40px;color:var(--acc);opacity:.85;margin-bottom:6px}

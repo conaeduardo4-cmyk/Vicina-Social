@@ -533,3 +533,4 @@ do $$ begin
   begin alter publication supabase_realtime add table public.dm_threads; exception when others then null; end;
   begin alter publication supabase_realtime add table public.live_locations; exception when others then null; end;
 end $$;
+alter function private.s_profile_guard() set search_path = public;

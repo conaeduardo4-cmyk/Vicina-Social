@@ -48,6 +48,8 @@ export const auth = {
   async signIn(email, password) { chk(await sb.auth.signInWithPassword({ email, password })); },
   async signUp(email, password) { const d = chk(await sb.auth.signUp({ email, password })); return { needsConfirm: !d.session }; },
   async reset(email) { chk(await sb.auth.resetPasswordForEmail(email)); },
+  // «Accedi con Vicina»: la sessione arriva pronta dalla funzione vicina-sso
+  async setSession(t) { chk(await sb.auth.setSession(t)); },
   async signOut() { const { error } = await sb.auth.signOut(); if (error) await sb.auth.signOut({ scope: 'local' }); },
   // profilo di Vicina (nome, data di nascita): serve per l'età
   async vicinaProfile() { return chk(await sb.from('profiles').select('name,surname,dob').eq('id', this.uid).maybeSingle()); },

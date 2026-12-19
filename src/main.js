@@ -3,8 +3,10 @@ import './compat.js';
 import '@fontsource-variable/manrope';
 import './style.css';
 import { IOS } from './compat.js';
-import { auth, api, urls, upload, shrink } from './sb.js';
-import { NATIVE, GN, VERSION, onBack, onResume, position, share, checkUpdate, installUpdate } from './native.js';
+import { auth, api, urls, upload, shrink, SB_URL, SB_KEY } from './sb.js';
+import { NATIVE, GN, VERSION, onBack, onResume, position, share, checkUpdate, installUpdate, APPS, appInstalled, openApp, installApp, openWeb, onUrl } from './native.js';
+import { ssoStart, ssoFinish, ssoButton, SSO_CSS } from './sso.js';
+{ const st = document.createElement('style'); st.textContent = SSO_CSS; document.head.appendChild(st); }
 
 /* ---------------- utilità ---------------- */
 const $ = s => document.querySelector(s);
@@ -181,6 +183,7 @@ R.auth = (mode = 'login') => {
   const s = $('#s-auth');
   s.innerHTML = `
     <div class="hero"><img src="/logo.png" alt="" class="hero-logo"><h1>Vicina Social</h1><p>Post, storie ed eventi con le persone vicino a te. Stesso account di Vicina.</p></div>
+    ${ssoButton()}<div class="vsso-or">oppure con email</div>
     <div class="seg"><button class="${mode === 'login' ? 'on' : ''}" data-a="auth-mode" data-m="login">Accedi</button><button class="${mode === 'signup' ? 'on' : ''}" data-a="auth-mode" data-m="signup">Crea account</button></div>
     <form class="form" id="f-auth">
       <label>Email<input name="email" type="email" autocomplete="email" required></label>
@@ -288,6 +291,7 @@ const WELCOME = [
   { id: 'w3', g: 'steps', t: 'Storie come vuoi tu', l: ['Filtri: scorri sulla foto', 'Testo e disegni', 'Musica: scegli il tratto', 'In evidenza sul profilo'], body: 'Le storie durano 24 ore. Le più belle le salvi in evidenza sul tuo profilo. Tocca + nella barra in basso.' },
   { id: 'w4', g: 'tweet', t: 'Per organizzare un evento serve la verifica del volto: chi crea un incontro dal vivo deve essere una persona reale. Unirsi è libero.', body: 'Eventi: partite, passeggiate, aperitivi, pulizie del parco.' },
   { id: 'w5', g: 'steps', t: 'Messaggi, le tue regole', l: ['Chi non segui ti scrive con una richiesta', 'Accetti, rifiuti o blocchi', 'Nelle richieste link e numeri sono nascosti', 'Sotto i 18 anni gli adulti scrivono solo così'], body: 'La casella dei messaggi è nella barra in basso.' },
+  { id: 'w7', g: 'tweet', t: 'Vicina Social fa parte della famiglia Vicina: Vicina per l’SOS e le emergenze, Vicina Extra per servizi sociali e aiuti. Un solo account per tutte e tre.', body: 'Le trovi in Tu › menu › Le app Vicina.' },
   { id: 'w6', g: 'tweet', t: 'La tua posizione la vedono solo gli amici, e solo se la accendi. Dopo 2 ore si spegne da sola.', body: 'La mappa degli amici è nei Messaggi.' }
 ];
 const wLikes = () => { try { return JSON.parse(ls.get('wl') || '{}'); } catch { return {}; } };
@@ -833,6 +837,7 @@ function tuMenu() {
       <button class="li" data-m="loc">${ic('nav')}<span><b>Posizione sulla mappa</b><small>${me.share_location ? 'La vedono i tuoi amici' : 'Spenta'}</small></span><i class="sw${me.share_location ? ' on' : ''}" role="switch" aria-checked="${!!me.share_location}"></i></button>
       <button class="li" data-m="archive">${ic('clock')}<span><b>Archivio delle storie</b><small>Per creare le storie in evidenza</small></span>${ic('chev', 'c')}</button>
       <button class="li" data-m="blocked">${ic('ban')}<span><b>Persone bloccate</b></span>${ic('chev', 'c')}</button>
+      <button class="li" data-m="family">${ic('heart')}<span><b>Le app Vicina</b><small>Vicina per l’SOS, Vicina Extra per servizi e aiuti</small></span>${ic('chev', 'c')}</button>
       <button class="li" data-m="rules">${ic('shield')}<span><b>Sicurezza e regole</b><small>Età, messaggi, posizione, segnalazioni</small></span>${ic('chev', 'c')}</button>
       ${glass.supported ? `<button class="li" data-m="glass">${ic('sparkle')}<span><b>Liquid Glass</b><small>Barra e avvisi in vetro di iOS</small></span><i class="sw${glassOn() ? ' on' : ''}" role="switch" aria-checked="${glassOn()}"></i></button>` : ''}
       ${NATIVE && !IOS ? `<button class="li" data-m="update">${ic('download')}<span><b>Aggiornamenti</b><small>Versione ${esc(VERSION)}</small></span>${ic('chev', 'c')}</button>` : ''}
@@ -841,7 +846,7 @@ function tuMenu() {
     </div><p class="fine center">Vicina Social ${esc(VERSION)}</p>`);
   $('#sheet-body').onclick = e => {
     const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; closeSheet(true);
-    const map = { scan: 'scan', loc: 'loc-toggle', archive: 'hl-new', blocked: 'blocked', rules: 'rules', glass: 'glass', update: 'update', logout: 'logout', delete: 'delete-me' };
+    const map = { family: 'family', scan: 'scan', loc: 'loc-toggle', archive: 'hl-new', blocked: 'blocked', rules: 'rules', glass: 'glass', update: 'update', logout: 'logout', delete: 'delete-me' };
     const b = document.createElement('button'); b.dataset.a = map[m]; b.hidden = true; document.body.appendChild(b); b.click(); b.remove();
   };
 }
@@ -901,6 +906,46 @@ R.editme = () => {
   };
 };
 
+/* ================= le app Vicina ================= */
+const FAM = {
+  vicina: { c: '#E5484D', g: 'linear-gradient(150deg,#F25A66,#E5484D 45%,#B81D2A)', eye: 'SOS ED EMERGENZE', lead: 'Se sei in pericolo tieni premuto un tasto: le persone di cui ti fidi ricevono subito dove sei e due foto.', shots: ['home', 'sos', 'tools', 'circle'].map(n => `/altra/vicina-${n}.webp`), rows: [['shield', 'SOS in un secondo e mezzo', 'Anche dal widget o scuotendo il telefono'], ['nav', 'Posizione dal vivo alla cerchia', 'Solo durante l’SOS'], ['key', 'Accedi con Vicina', 'Da qui entri in Vicina Social con un tocco']] },
+  extra: { c: '#7C6CFF', g: 'linear-gradient(150deg,#8B7BFF,#5B43F0)', eye: 'SERVIZI E AIUTI', lead: 'Servizi sociali, aiuti e diritti vicino a te: consultori, centri antiviolenza, servizi del Comune, lavoro e casa.', shots: ['home', 'luoghi', 'aiuti', 'lettere'].map(n => `/altra/extra-${n}.webp`), rows: [['pin', 'Luoghi vicino a te', 'Centri antiviolenza, consultori, servizi sociali'], ['star', 'Cosa ti spetta', 'Poche domande, gli aiuti per te'], ['users', 'Non sentirti solo', 'Gruppi e luoghi per stare insieme']] }
+};
+R.family = async () => {
+  const inst = { vicina: await appInstalled('vicina'), extra: await appInstalled('extra') };
+  $('#s-family').innerHTML = `<header class="bar"><button class="roundbtn" data-a="back" aria-label="Indietro">${ic('back')}</button><h2>Le app Vicina</h2></header>
+    <p class="sub" style="margin:0 2px 6px">Tre app, un solo account. Vicina Social è quella per stare insieme.</p>
+    ${Object.entries(FAM).map(([k, f]) => `<div class="fam" style="--fc:${f.c}">
+      <div class="fam-top"><span class="fam-logo" style="background:${f.g}">${ic('shield')}</span><span class="fam-t"><small>${f.eye}</small><b>${APPS[k].name}</b></span><span class="tag${inst[k] ? ' ok' : ''}">${inst[k] ? 'Installata' : 'Non installata'}</span></div>
+      <div class="fam-shots">${f.shots.map(u => `<img src="${u}" alt="" loading="lazy">`).join('')}</div>
+      <p class="fam-lead">${f.lead}</p>
+      <div class="card list flat">${f.rows.map(([i, t, s2]) => `<div class="li">${ic(i)}<span><b>${t}</b><small>${s2}</small></span></div>`).join('')}</div>
+      ${inst[k] ? `<button class="btn" data-a="fam-open" data-k="${k}">Apri ${APPS[k].name}</button>` : `<button class="btn ghost" data-a="fam-install" data-k="${k}">${ic('download', 'xs')}${NATIVE && !IOS ? 'Installa ' : 'Scarica '}${APPS[k].name}</button>`}
+    </div>`).join('')}
+    <p class="fine center">Le app arrivano dalle release ufficiali su GitHub. In pericolo chiama sempre il 112.</p>`;
+};
+async function famInstall(k, btn) {
+  if (!NATIVE || IOS) { openWeb(APPS[k].web); return; }
+  const lab = btn.innerHTML; btn.disabled = true;
+  try { const r = await installApp(k, p => { btn.textContent = `Scarico ${APPS[k].name}… ${p}%`; }); if (r === 'settings') toast('Consenti a Vicina Social di installare app, poi tocca di nuovo «Installa»'); }
+  catch (x) { fail(x); } finally { btn.disabled = false; btn.innerHTML = lab; }
+}
+// «Accedi con Vicina»: apre Vicina, che chiede conferma e ci rimanda il codice
+async function vicinaLogin() {
+  if (await appInstalled('vicina')) {
+    const path = await ssoStart('social');
+    if (await openApp('vicina', path)) { toast('Conferma in Vicina'); return; }
+  }
+  sheet(`<h3>Accedi con Vicina</h3><p class="sub">Serve l’app Vicina su questo telefono, con il tuo account. Se non ce l’hai, installala oppure accedi con email e password.</p>
+    <div class="row2"><button class="btn ghost" data-k="0">Chiudi</button><button class="btn" data-k="1">${NATIVE && !IOS ? 'Installa Vicina' : 'Scarica Vicina'}</button></div>`);
+  $('#sheet-body').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; if (k === '1') famInstall('vicina', e.target.closest('[data-k]')); else closeSheet(true); };
+}
+onUrl(async url => {
+  if (!/^vicinasocial:\/\/sso/i.test(url || '')) return;
+  try { const t = await ssoFinish(url, 'social', SB_URL, SB_KEY); await auth.setSession(t); toast('Sei entrato con Vicina'); }
+  catch (x) { fail(x); }
+});
+
 /* ================= verifica ================= */
 async function doScan() {
   syncGlass(true);
@@ -959,6 +1004,10 @@ document.addEventListener('click', async e => {
     case 'auth-reset': { const m = $('#f-auth').email.value.trim(); if (!m) { toast('Scrivi prima la tua email.'); break; } try { await auth.reset(m); toast('Ti abbiamo mandato un’email per cambiare la password.'); } catch (x) { fail(x); } break; }
     case 'logout': if (await ask('Uscire dall’account?', 'Esci anche da Vicina Social su questo telefono.', 'Esci')) { clearInterval(shareT); if (api.me?.share_location) await api.updateMe({ share_location: false }).catch(() => {}); await auth.signOut(); } break;
     case 'rules': go('rules'); break;
+    case 'family': go('family'); break;
+    case 'fam-open': if (!(await openApp(el.dataset.k))) openWeb(APPS[el.dataset.k].web); break;
+    case 'fam-install': famInstall(el.dataset.k, el); break;
+    case 'v-login': vicinaLogin(); break;
     case 'people': go('people'); break;
     case 'msgs': tab('msgs'); break;
     case 'ms-tab': msgTab = el.dataset.t; R.msgs(); break;

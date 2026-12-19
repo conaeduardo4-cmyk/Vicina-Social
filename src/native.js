@@ -11,6 +11,41 @@ const Apk = NATIVE && ANDROID ? registerPlugin('ApkUpdater') : null;
 export const VERSION = import.meta.env.VITE_APP_VERSION || '1.0.0';
 const REPO = 'conaeduardo4-cmyk/Vicina-Social';
 
+/* ---------- le altre app della famiglia: Vicina e Vicina Extra ---------- */
+export const APPS = {
+  vicina: { name: 'Vicina', pkg: 'it.vicina.app', scheme: 'vicina://', apk: 'https://github.com/conaeduardo4-cmyk/vicina-app/releases/latest/download/Vicina.apk', web: 'https://vicina.netlify.app' },
+  extra: { name: 'Vicina Extra', pkg: 'it.vicina.extra', scheme: 'vicinaextra://', apk: 'https://github.com/conaeduardo4-cmyk/vicina-extra/releases/latest/download/VicinaExtra.apk', web: 'https://vicina.netlify.app/extra' }
+};
+let Launcher = null;
+// un plugin di Capacitor non va restituito da una funzione async: lo si carica e poi si usa la variabile
+const loadLauncher = async () => { if (!Launcher && NATIVE) { const m = await import('@capacitor/app-launcher'); Launcher = m.AppLauncher; } };
+export async function appInstalled(k) {
+  if (!NATIVE) return false;
+  try { await loadLauncher(); return !!(await Launcher.canOpenUrl({ url: IOS ? APPS[k].scheme : APPS[k].pkg })).value; } catch { return false; }
+}
+export async function openApp(k, path = '') {
+  if (!NATIVE) return false;
+  try { await loadLauncher(); const r = await Launcher.openUrl({ url: APPS[k].scheme + path }); return !(r && r.completed === false); } catch { return false; }
+}
+export async function openWeb(url) {
+  try { await loadLauncher(); if (Launcher) { await Launcher.openUrl({ url }); return; } } catch { /* */ }
+  window.open(url, '_blank');
+}
+export async function installApp(k, onProgress) {
+  if (!Apk) { await openWeb(APPS[k].web); return 'web'; }
+  const info = await Apk.info().catch(() => ({ canInstall: true }));
+  if (info.canInstall === false) { await Apk.openInstallSettings().catch(() => {}); return 'settings'; }
+  const h = await Apk.addListener('progress', e => onProgress?.(e.percent));
+  try { await Apk.downloadAndInstall({ url: APPS[k].apk, name: k + '.apk' }); return 'ok'; }
+  finally { h.remove(); }
+}
+// link in arrivo vicinasocial://… (per «Accedi con Vicina»)
+export function onUrl(cb) {
+  if (!NATIVE) return;
+  App.addListener('appUrlOpen', e => cb(e.url));
+  App.getLaunchUrl().then(r => r?.url && cb(r.url)).catch(() => {});
+}
+
 export function onBack(cb) { if (NATIVE) App.addListener('backButton', () => { if (!cb()) App.exitApp(); }); }
 export function onResume(cb) { if (NATIVE) App.addListener('appStateChange', s => { if (s.isActive) cb(); }); else document.addEventListener('visibilitychange', () => { if (!document.hidden) cb(); }); }
 

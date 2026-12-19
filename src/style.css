@@ -507,3 +507,15 @@ body.native-glass #nav{visibility:hidden}
 .se-win{position:absolute;top:0;bottom:0;border:3px solid #fff;border-radius:12px;background:rgba(63,224,161,.18)}
 .se-prog{position:absolute;left:0;top:0;bottom:0;background:rgba(63,224,161,.35)}
 .se-time{text-align:center;font-weight:800;font-size:14px;color:var(--sub)}
+
+/* le app Vicina */
+.fam{margin-top:14px;padding:16px;border-radius:var(--r-lg);background:linear-gradient(160deg,color-mix(in srgb,var(--fc) 14%,transparent),transparent 55%),var(--s1);border:1px solid var(--line)}
+.fam-top{display:flex;align-items:center;gap:12px}
+.fam-logo{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#fff;flex:none}
+.fam-t{flex:1;display:flex;flex-direction:column}.fam-t small{font-size:11.5px;font-weight:800;letter-spacing:.08em;color:var(--fc)}.fam-t b{font-size:20px}
+.fam-shots{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:14px -16px 0;padding:0 16px}
+.fam-shots::-webkit-scrollbar{display:none}
+.fam-shots img{width:108px;height:234px;border-radius:14px;object-fit:cover;object-position:top;flex:none;border:1px solid var(--line2);background:var(--s2)}
+.fam-lead{margin:12px 2px 4px;font-size:15px;color:var(--sub);line-height:1.5}
+.fam .card.list{margin:4px -16px 10px}
+.fam .li>.i:first-child{color:var(--fc)}
